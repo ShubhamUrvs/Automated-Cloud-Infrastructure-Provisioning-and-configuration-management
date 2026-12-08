@@ -9,6 +9,8 @@
 - name: Verify inventory and wait for SSH readiness on Azure VMs
   hosts: all
   gather_facts: false
+  tags:
+    - always
   tasks:
     - name: Verify both webserver and monitoring groups are populated from Terraform inventory
       ansible.builtin.assert:
@@ -32,12 +34,20 @@
 
 - name: Deploy Nginx web application on Application VM
   ansible.builtin.import_playbook: deploy_web.yml
+  tags:
+    - web
 
 - name: Install and configure NRPE agent on Application VM
   ansible.builtin.import_playbook: configure_nrpe.yml
+  tags:
+    - nrpe
 
 - name: Install Nagios Core and Apache2 web interface on Monitoring VM
   ansible.builtin.import_playbook: install_nagios.yml
+  tags:
+    - nagios
 
 - name: Register Application VM in Nagios Core and verify monitoring checks
   ansible.builtin.import_playbook: configure_nagios.yml
+  tags:
+    - nagios-config

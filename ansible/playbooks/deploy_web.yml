@@ -51,6 +51,11 @@
         enabled: true
         state: started
 
+    - name: Validate Nginx configuration syntax before reload
+      ansible.builtin.command:
+        cmd: nginx -t
+      changed_when: false
+
     - name: Flush handlers before verifying HTTP response
       ansible.builtin.meta: flush_handlers
 

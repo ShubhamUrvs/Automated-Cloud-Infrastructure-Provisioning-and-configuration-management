@@ -134,6 +134,11 @@
         state: link
       notify: Restart apache2
 
+    - name: Validate Apache2 configuration syntax before reload
+      ansible.builtin.command:
+        cmd: apache2ctl -t
+      changed_when: false
+
     - name: Ensure Apache2 and Nagios4 services are enabled and started
       ansible.builtin.service:
         name: "{{ item }}"
