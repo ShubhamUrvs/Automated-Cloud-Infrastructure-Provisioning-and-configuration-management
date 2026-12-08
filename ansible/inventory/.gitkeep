@@ -1,0 +1,2 @@
+# Keeps the ansible/inventory directory tracked in Git.
+# Terraform generates hosts.ini into this directory (ignored by .gitignore).

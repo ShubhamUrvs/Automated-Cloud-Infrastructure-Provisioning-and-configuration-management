@@ -1,0 +1,86 @@
+---
+# ==============================================================================
+# Playbook 1: Deploy Nginx Web Server and Custom Status Page on Application VM
+# ==============================================================================
+
+- name: Deploy Nginx and custom status page on Application VM
+  hosts: webserver
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all.yml
+
+  handlers:
+    - name: Restart nginx
+      ansible.builtin.service:
+        name: nginx
+        state: restarted
+
+  tasks:
+    - name: Update apt package cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install Nginx web server
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+
+    - name: Deploy Nginx site configuration with stub_status telemetry endpoint
+      ansible.builtin.template:
+        src: ../templates/nginx_default.conf.j2
+        dest: /etc/nginx/sites-available/default
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart nginx
+
+    - name: Deploy custom index.html from Jinja2 template
+      ansible.builtin.template:
+        src: ../templates/index.html.j2
+        dest: /var/www/html/index.html
+        owner: www-data
+        group: www-data
+        mode: "0644"
+      notify: Restart nginx
+
+    - name: Ensure Nginx service is enabled and running
+      ansible.builtin.service:
+        name: nginx
+        enabled: true
+        state: started
+
+    - name: Flush handlers before verifying HTTP response
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify Nginx returns HTTP 200 locally on Application VM
+      block:
+        - name: Request local HTTP root page
+          ansible.builtin.uri:
+            url: "http://127.0.0.1/"
+            method: GET
+            status_code: 200
+            return_content: true
+          register: nginx_local_check
+
+        - name: Request local Nginx stub_status telemetry endpoint
+          ansible.builtin.uri:
+            url: "http://127.0.0.1/stub_status"
+            method: GET
+            status_code: 200
+            return_content: true
+          register: nginx_stub_check
+      rescue:
+        - name: Collect Nginx service status for troubleshooting
+          ansible.builtin.command:
+            cmd: systemctl status nginx --no-pager
+          register: nginx_status_out
+          changed_when: false
+          failed_when: false
+
+        - name: Fail with Nginx diagnostic details
+          ansible.builtin.fail:
+            msg: >-
+              Nginx failed local HTTP 200 verification.
+              Service output: {{ nginx_status_out.stdout | default('unavailable') }}

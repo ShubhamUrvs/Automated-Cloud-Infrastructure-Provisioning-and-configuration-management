@@ -1,0 +1,105 @@
+
+- name: Configure Nagios monitoring for Application VM
+  hosts: monitoring
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Verify Application VM private_ip is available from Terraform inventory
+      ansible.builtin.assert:
+        that:
+          - groups['webserver'] is defined
+          - groups['webserver'] | length > 0
+          - hostvars[groups['webserver'][0]]['private_ip'] is defined
+        fail_msg: "Application VM private_ip is missing from ansible/inventory/hosts.ini."
+
+    - name: Ensure /etc/nagios4/conf.d is included in main nagios.cfg
+      ansible.builtin.lineinfile:
+        path: "{{ nagios_config_file }}"
+        regexp: "^#?cfg_dir={{ nagios_conf_dir }}$"
+        line: "cfg_dir={{ nagios_conf_dir }}"
+      register: nagios_main_cfg
+
+    - name: Deploy INT333 Nagios command definitions
+      ansible.builtin.template:
+        src: ../templates/nagios_command.cfg.j2
+        dest: "{{ nagios_conf_dir }}/int333_commands.cfg"
+        owner: root
+        group: root
+        mode: "0644"
+      register: nagios_cmd_cfg
+
+    - name: Deploy dynamic Application VM host and service definitions
+      ansible.builtin.template:
+        src: ../templates/web_host.cfg.j2
+        dest: "{{ nagios_conf_dir }}/app_webserver.cfg"
+        owner: root
+        group: root
+        mode: "0644"
+      register: nagios_host_cfg
+
+    - name: Validate Nagios configuration before restarting service
+      block:
+        - name: Run nagios4 -v syntax and object pre-flight check
+          ansible.builtin.command:
+            cmd: "{{ nagios_binary }} -v {{ nagios_config_file }}"
+          register: nagios_validate_out
+          changed_when: false
+
+        - name: Display Nagios validation summary
+          ansible.builtin.debug:
+            msg: "{{ nagios_validate_out.stdout_lines[-8:] }}"
+      rescue:
+        - name: Fail without restarting Nagios when configuration errors exist
+          ansible.builtin.fail:
+            msg: >-
+              Nagios configuration validation FAILED; nagios4 was NOT restarted.
+              Validation output: {{ nagios_validate_out.stdout | default('') }} {{ nagios_validate_out.stderr | default('') }}
+
+    - name: Restart Nagios4 only if configuration changed and passed validation
+      ansible.builtin.service:
+        name: "{{ nagios_service_name }}"
+        state: restarted
+        enabled: true
+      when: nagios_main_cfg.changed or nagios_cmd_cfg.changed or nagios_host_cfg.changed
+
+    - name: Ensure Nagios4 service is running
+      ansible.builtin.service:
+        name: "{{ nagios_service_name }}"
+        state: started
+        enabled: true
+
+    - name: Verify live NRPE and HTTP reachability from Monitoring VM to Application VM private IP
+      block:
+        - name: Test check_nrpe check_load over private VNet
+          ansible.builtin.command:
+            cmd: "{{ nagios_plugin_dir }}/check_nrpe -H {{ hostvars[groups['webserver'][0]]['private_ip'] }} -c check_load"
+          register: remote_nrpe_load
+          changed_when: false
+
+        - name: Test check_nrpe check_root over private VNet
+          ansible.builtin.command:
+            cmd: "{{ nagios_plugin_dir }}/check_nrpe -H {{ hostvars[groups['webserver'][0]]['private_ip'] }} -c check_root"
+          register: remote_nrpe_disk
+          changed_when: false
+
+        - name: Test check_http over private VNet
+          ansible.builtin.command:
+            cmd: "{{ nagios_plugin_dir }}/check_http -H {{ hostvars[groups['webserver'][0]]['private_ip'] }} -I {{ hostvars[groups['webserver'][0]]['private_ip'] }}"
+          register: remote_http_check
+          changed_when: false
+
+        - name: Report cross-VM monitoring check results
+          ansible.builtin.debug:
+            msg:
+              - "Remote NRPE check_load: {{ remote_nrpe_load.stdout }}"
+              - "Remote NRPE check_root: {{ remote_nrpe_disk.stdout }}"
+              - "Remote HTTP check     : {{ remote_http_check.stdout }}"
+      rescue:
+        - name: Fail with cross-VM network troubleshooting hint
+          ansible.builtin.fail:
+            msg: >-
+              Monitoring VM could not reach Application VM ({{ hostvars[groups['webserver'][0]]['private_ip'] }})
+              via NRPE (TCP 5666) or HTTP (TCP 80). Verify Azure NSG rules and NRPE allowed_hosts.

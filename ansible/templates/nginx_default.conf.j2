@@ -1,0 +1,25 @@
+# ==============================================================================
+# Nginx Default Site Configuration (Managed by Ansible)
+# ==============================================================================
+# Serves the interactive status dashboard at / and exposes Nginx's built-in
+# stub_status counters at /stub_status for live browser telemetry charts.
+
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+
+    root /var/www/html;
+    index index.html;
+
+    server_name _;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location = /stub_status {
+        stub_status;
+        access_log off;
+        add_header Cache-Control "no-store, no-cache, must-revalidate";
+    }
+}

@@ -1,0 +1,23 @@
+# ==============================================================================
+# Apache2 Configuration for Nagios4 Web Interface (Managed by Ansible)
+# ==============================================================================
+# Replaces Ubuntu's default private-IP-only restriction with HTTP Basic Auth so
+# the administrator can access http://<monitor_public_ip>/nagios4/ from the
+# IP CIDR permitted in the Azure Monitoring VM NSG.
+
+ScriptAlias /cgi-bin/nagios4 /usr/lib/cgi-bin/nagios4
+ScriptAlias /nagios4/cgi-bin /usr/lib/cgi-bin/nagios4
+
+Alias /nagios4/stylesheets /etc/nagios4/stylesheets
+Alias /nagios4 /usr/share/nagios4/htdocs
+
+<DirectoryMatch (/usr/share/nagios4/htdocs|/usr/lib/cgi-bin/nagios4|/etc/nagios4/stylesheets)>
+    Options FollowSymLinks ExecCGI
+    DirectoryIndex index.php index.html
+    AllowOverride None
+
+    AuthType Basic
+    AuthName "Nagios Core Monitoring"
+    AuthUserFile {{ nagios_htpasswd_file }}
+    Require valid-user
+</DirectoryMatch>

@@ -1,0 +1,147 @@
+---
+# ==============================================================================
+# Playbook 3: Install Nagios Core 4, Plugins, and Apache2 Web UI on Monitoring VM
+# ==============================================================================
+# Installation method: Official Ubuntu APT packages (`nagios4`, `nagios4-cgi`,
+# `monitoring-plugins`, `nagios-nrpe-plugin`, `apache2`).
+# Key paths:
+#   Binary  : /usr/sbin/nagios4
+#   Config  : /etc/nagios4/nagios.cfg
+#   Service : nagios4
+#   Web URL : http://<monitor_public_ip>/nagios4/
+
+- name: Install Nagios Core 4 and web dashboard on Monitoring VM
+  hosts: monitoring
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all.yml
+
+  handlers:
+    - name: Restart apache2
+      ansible.builtin.service:
+        name: apache2
+        state: restarted
+
+    - name: Restart nagios4
+      ansible.builtin.service:
+        name: "{{ nagios_service_name }}"
+        state: restarted
+
+  tasks:
+    - name: Ensure NAGIOS_ADMIN_PASSWORD is supplied without hardcoding secrets
+      ansible.builtin.assert:
+        that:
+          - nagios_admin_password is defined
+          - (nagios_admin_password | string | length) >= 8
+        fail_msg: >-
+          Set NAGIOS_ADMIN_PASSWORD (minimum 8 characters) in your environment
+          before running Ansible, e.g. `export NAGIOS_ADMIN_PASSWORD='...'`.
+      no_log: true
+
+    - name: Update apt package cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install Nagios 4, monitoring plugins, NRPE plugin, and Apache2 PHP stack
+      ansible.builtin.apt:
+        name:
+          - nagios4
+          - nagios4-cgi
+          - nagios4-common
+          - monitoring-plugins
+          - nagios-nrpe-plugin
+          - apache2
+          - apache2-utils
+          - libapache2-mod-php
+          - python3-passlib
+        state: present
+
+    - name: Verify Nagios binary, config file, and monitoring plugin paths exist
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ nagios_binary }}"
+        - "{{ nagios_config_file }}"
+        - "{{ nagios_plugin_dir }}/check_nrpe"
+        - "{{ nagios_plugin_dir }}/check_ping"
+        - "{{ nagios_plugin_dir }}/check_ssh"
+        - "{{ nagios_plugin_dir }}/check_http"
+      register: nagios_path_stats
+
+    - name: Assert all required Nagios binaries and plugins are installed
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+        fail_msg: "Expected Nagios file or plugin is missing: {{ item.item }}"
+      loop: "{{ nagios_path_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Enable required Apache2 modules for Nagios CGI and Basic Authentication
+      community.general.apache2_module:
+        name: "{{ item }}"
+        state: present
+      loop:
+        - cgi
+        - rewrite
+        - auth_basic
+        - authn_file
+        - authz_user
+      notify: Restart apache2
+
+    - name: Create or update Nagios web UI user credentials in htpasswd file
+      community.general.htpasswd:
+        path: "{{ nagios_htpasswd_file }}"
+        name: "{{ nagios_admin_user }}"
+        password: "{{ nagios_admin_password }}"
+        crypt_scheme: bcrypt
+        owner: root
+        group: www-data
+        mode: "0640"
+      no_log: true
+
+    - name: Enable CGI authentication in /etc/nagios4/cgi.cfg
+      ansible.builtin.lineinfile:
+        path: "{{ nagios_cgi_config_file }}"
+        regexp: "^#?{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+      loop:
+        - { key: "use_authentication", value: "1" }
+        - { key: "authorized_for_system_information", value: "{{ nagios_admin_user }}" }
+        - { key: "authorized_for_configuration_information", value: "{{ nagios_admin_user }}" }
+        - { key: "authorized_for_system_commands", value: "{{ nagios_admin_user }}" }
+        - { key: "authorized_for_all_services", value: "{{ nagios_admin_user }}" }
+        - { key: "authorized_for_all_hosts", value: "{{ nagios_admin_user }}" }
+        - { key: "authorized_for_all_service_commands", value: "{{ nagios_admin_user }}" }
+        - { key: "authorized_for_all_host_commands", value: "{{ nagios_admin_user }}" }
+      notify: Restart nagios4
+
+    - name: Deploy Apache2 configuration for Nagios 4 web dashboard
+      ansible.builtin.template:
+        src: ../templates/nagios4_apache.conf.j2
+        dest: "{{ nagios_apache_conf }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart apache2
+
+    - name: Ensure Apache2 nagios4-cgi configuration is enabled
+      ansible.builtin.file:
+        src: "{{ nagios_apache_conf }}"
+        dest: "{{ nagios_apache_conf_enabled }}"
+        state: link
+      notify: Restart apache2
+
+    - name: Ensure Apache2 and Nagios4 services are enabled and started
+      ansible.builtin.service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - apache2
+        - "{{ nagios_service_name }}"
+
+    - name: Flush handlers after initial Nagios and Apache installation
+      ansible.builtin.meta: flush_handlers

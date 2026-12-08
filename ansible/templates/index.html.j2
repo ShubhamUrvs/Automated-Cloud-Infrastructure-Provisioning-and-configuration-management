@@ -1,0 +1,1012 @@
+{% set root_mount = (ansible_mounts | selectattr('mount', 'equalto', '/') | list | first) %}
+{% set root_total_gb = (root_mount.size_total / 1073741824) | round(1) %}
+{% set monitor_pub_ip = hostvars[groups['monitoring'][0]]['inventory_hostname'] %}
+{% set monitor_priv_ip = hostvars[groups['monitoring'][0]]['private_ip'] %}
+{% set app_priv_ip = private_ip | default(ansible_default_ipv4.address) %}
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ project_title }} — Live Operations Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --bg-elevated: #111827;
+      --card: #162033;
+      --card-hover: #1c2942;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #26344d;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --crit: #ef4444;
+      --crit-soft: rgba(239, 68, 68, 0.16);
+      --purple: #a78bfa;
+      --shadow: 0 14px 35px rgba(0, 0, 0, 0.35);
+      --grid-line: rgba(148, 163, 184, 0.12);
+    }
+
+    [data-theme="light"] {
+      --bg: #f1f5f9;
+      --bg-elevated: #ffffff;
+      --card: #ffffff;
+      --card-hover: #f8fafc;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #0284c7;
+      --accent-soft: rgba(2, 132, 199, 0.10);
+      --ok: #16a34a;
+      --ok-soft: rgba(22, 163, 74, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --crit: #dc2626;
+      --crit-soft: rgba(220, 38, 38, 0.12);
+      --purple: #7c3aed;
+      --shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+      --grid-line: rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+      padding: 20px;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    .container { max-width: 1280px; margin: 0 auto; }
+
+    /* Top Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 22px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+
+    .brand-group { display: flex; flex-direction: column; gap: 6px; }
+    .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+    }
+
+    .pill.live {
+      background: var(--ok-soft);
+      color: var(--ok);
+      border-color: rgba(34, 197, 94, 0.38);
+    }
+
+    .pill.offline {
+      background: var(--crit-soft);
+      color: var(--crit);
+      border-color: rgba(239, 68, 68, 0.45);
+    }
+
+    .pill.cloud {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: currentColor;
+      animation: pulse 1.8s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    h1 { font-size: 1.4rem; font-weight: 700; letter-spacing: -0.01em; }
+    .subtext { font-size: 0.88rem; color: var(--muted); }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn, select {
+      font-family: inherit;
+      font-size: 0.84rem;
+      font-weight: 600;
+      padding: 8px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover, select:hover { border-color: var(--accent); background: var(--card-hover); }
+    .btn.primary {
+      background: var(--accent);
+      color: #061325;
+      border-color: var(--accent);
+    }
+    .btn.primary:hover { filter: brightness(1.08); }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .kpi-label {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .kpi-value {
+      font-size: 1.65rem;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text);
+    }
+
+    .kpi-sub { font-size: 0.8rem; color: var(--muted); }
+    .kpi-accent { color: var(--accent); }
+    .kpi-ok { color: var(--ok); }
+
+    /* Charts Section */
+    .charts-grid {
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    @media (max-width: 960px) {
+      .charts-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .panel-title { font-size: 1rem; font-weight: 700; }
+    .panel-meta { font-size: 0.78rem; color: var(--muted); }
+
+    .chart-wrap {
+      position: relative;
+      width: 100%;
+      height: 250px;
+    }
+
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: var(--bg-elevated);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      color: var(--text);
+      box-shadow: var(--shadow);
+      opacity: 0;
+      transition: opacity 0.1s ease;
+      white-space: nowrap;
+      z-index: 10;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 10px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 10px; height: 10px; border-radius: 3px; }
+
+    /* Resource Meters */
+    .meter-list { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; }
+    .meter-row { display: flex; flex-direction: column; gap: 5px; }
+    .meter-top { display: flex; justify-content: space-between; font-size: 0.82rem; }
+    .meter-track {
+      height: 10px;
+      background: rgba(148, 163, 184, 0.15);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .meter-fill { height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+
+    /* Tabs */
+    .tabs-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .tab-btn:hover { color: var(--text); background: rgba(148, 163, 184, 0.08); }
+    .tab-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    /* Interactive Topology */
+    .topo-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .topo-node {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .topo-node:hover, .topo-node.selected {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .topo-step { font-size: 0.72rem; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+    .topo-name { font-size: 0.96rem; font-weight: 700; margin: 4px 0; }
+    .topo-desc { font-size: 0.8rem; color: var(--muted); }
+
+    .topo-detail {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-size: 0.86rem;
+    }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      background: rgba(148, 163, 184, 0.14);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--accent);
+    }
+
+    .tag-ok {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+
+    .cmd-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin: 8px 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      overflow-x: auto;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.8rem;
+      margin-top: 22px;
+      padding: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="badges">
+          <span id="statusBadge" class="pill live"><span class="dot"></span><span id="statusText">LIVE TELEMETRY &bull; HTTP 200</span></span>
+          <span class="pill cloud">{{ cloud_platform }} &bull; {{ course_code }}</span>
+          <span class="pill">Terraform + Ansible + Nagios 4 + NRPE</span>
+        </div>
+        <h1>{{ project_title }}</h1>
+        <p class="subtext">
+          Node <strong>{{ ansible_hostname }}</strong> (Private <code>{{ app_priv_ip }}</code> &bull; Public <code>{{ inventory_hostname }}</code>)
+          monitored by <strong>Nagios Core</strong> at <code>{{ monitor_priv_ip }}</code>
+        </p>
+      </div>
+      <div class="controls">
+        <select id="pollInterval" title="Telemetry Polling Interval">
+          <option value="1000">Poll: 1s</option>
+          <option value="2000" selected>Poll: 2s</option>
+          <option value="5000">Poll: 5s</option>
+          <option value="0">Paused</option>
+        </select>
+        <button id="burstBtn" class="btn primary" type="button">&#9889; Run HTTP Burst (10x)</button>
+        <a class="btn" href="http://{{ monitor_pub_ip }}/nagios4/" target="_blank" rel="noopener noreferrer">Open Nagios UI &#8599;</a>
+        <button id="themeBtn" class="btn" type="button">&#9788; Theme</button>
+      </div>
+    </header>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">HTTP Probe Latency (RTT)</div>
+        <div class="kpi-value kpi-ok" id="kpiRtt">-- ms</div>
+        <div class="kpi-sub" id="kpiRttSub">Waiting for first /stub_status probe...</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Nginx Throughput</div>
+        <div class="kpi-value kpi-accent" id="kpiRps">-- req/s</div>
+        <div class="kpi-sub" id="kpiTotalReq">Total requests handled: --</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Active Connections</div>
+        <div class="kpi-value" id="kpiActive">--</div>
+        <div class="kpi-sub" id="kpiConnBreakdown">Reading: -- &bull; Writing: -- &bull; Waiting: --</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Application VM Hardware</div>
+        <div class="kpi-value">{{ ansible_processor_vcpus }} vCPU / {{ ansible_memtotal_mb }} MB</div>
+        <div class="kpi-sub">{{ ansible_distribution }} {{ ansible_distribution_version }} &bull; Root Disk: {{ root_total_gb }} GB</div>
+      </div>
+    </section>
+
+    <!-- Live Charts -->
+    <section class="charts-grid">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Real-Time Nginx Response Latency &amp; Request Rate</div>
+            <div class="panel-meta">Live client-to-Azure HTTP probes against <code>/stub_status</code> (hover for exact sample)</div>
+          </div>
+          <span class="pill" id="sampleCounter">0 / 30 samples</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="timeseriesChart"></canvas>
+          <div id="chartTooltip" class="tooltip"></div>
+        </div>
+        <div class="legend">
+          <span class="legend-item"><span class="swatch" style="background:#38bdf8"></span>HTTP RTT Latency (ms)</span>
+          <span class="legend-item"><span class="swatch" style="background:#22c55e"></span>Requests / sec</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">Connection States &amp; NRPE Thresholds</div>
+            <div class="panel-meta">Live Nginx sockets + configured Nagios alarm limits</div>
+          </div>
+        </div>
+        <div class="chart-wrap" style="height: 145px;">
+          <canvas id="connBarChart"></canvas>
+        </div>
+        <div class="meter-list">
+          <div class="meter-row">
+            <div class="meter-top">
+              <span>Probe Availability (Session Success Rate)</span>
+              <strong id="availText">100%</strong>
+            </div>
+            <div class="meter-track"><div id="availBar" class="meter-fill" style="width:100%; background: var(--ok);"></div></div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-top">
+              <span>NRPE CPU Load Thresholds (1m / 5m / 15m)</span>
+              <span>Warn <code>{{ nrpe_load_warning }}</code> &bull; Crit <code>{{ nrpe_load_critical }}</code></span>
+            </div>
+            <div class="meter-track"><div class="meter-fill" style="width:28%; background: var(--accent);"></div></div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-top">
+              <span>NRPE Root Disk <code>/</code> Thresholds ({{ root_total_gb }} GB)</span>
+              <span>Warn &lt;<code>{{ nrpe_disk_warning }}</code> &bull; Crit &lt;<code>{{ nrpe_disk_critical }}</code> free</span>
+            </div>
+            <div class="meter-track"><div class="meter-fill" style="width:80%; background: var(--purple);"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tabbed Technical & Operations Explorer -->
+    <section class="panel">
+      <div class="tabs-bar" role="tablist">
+        <button class="tab-btn active" data-tab="tab-topo" type="button">Interactive Architecture</button>
+        <button class="tab-btn" data-tab="tab-checks" type="button">Nagios &amp; NRPE Checks (5)</button>
+        <button class="tab-btn" data-tab="tab-system" type="button">Host &amp; Network Inventory</button>
+        <button class="tab-btn" data-tab="tab-demo" type="button">Failure &amp; Recovery Demo</button>
+      </div>
+
+      <!-- Tab 1: Interactive Architecture -->
+      <div id="tab-topo" class="tab-pane active">
+        <div class="topo-grid">
+          <div class="topo-node selected" data-node="terraform">
+            <div class="topo-step">Step 1 &bull; Provisioning</div>
+            <div class="topo-name">Terraform + local_file</div>
+            <div class="topo-desc">Creates Azure VNet, NSGs, VMs &amp; writes live <code>hosts.ini</code>.</div>
+          </div>
+          <div class="topo-node" data-node="ansible">
+            <div class="topo-step">Step 2 &bull; Configuration</div>
+            <div class="topo-name">Ansible over SSH (TCP 22)</div>
+            <div class="topo-desc">Idempotently deploys Nginx, NRPE, and Nagios 4.</div>
+          </div>
+          <div class="topo-node" data-node="app">
+            <div class="topo-step">Step 3 &bull; Target Node</div>
+            <div class="topo-name">Application VM ({{ app_priv_ip }})</div>
+            <div class="topo-desc">Nginx HTTP (80) + NRPE Agent (5666 locked to Monitor).</div>
+          </div>
+          <div class="topo-node" data-node="nagios">
+            <div class="topo-step">Step 4 &bull; Monitoring</div>
+            <div class="topo-name">Nagios Core ({{ monitor_priv_ip }})</div>
+            <div class="topo-desc">Polls PING, SSH, HTTP &amp; NRPE over private VNet.</div>
+          </div>
+        </div>
+        <div id="topoDetail" class="topo-detail">
+          <strong>Terraform Dynamic IP Bridge:</strong> <code>templatefile("hosts.tftpl", ...)</code> injects Azure's assigned public IPs (<code>{{ inventory_hostname }}</code>, <code>{{ monitor_pub_ip }}</code>) and private IPs (<code>{{ app_priv_ip }}</code>, <code>{{ monitor_priv_ip }}</code>) directly into <code>ansible/inventory/hosts.ini</code> without manual copy/paste.
+        </div>
+      </div>
+
+      <!-- Tab 2: Nagios & NRPE Checks -->
+      <div id="tab-checks" class="tab-pane">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Service</th>
+                <th>Nagios Host</th>
+                <th>Target Private IP</th>
+                <th>Execution Mechanism</th>
+                <th>Check / Retry Interval</th>
+                <th>Thresholds / Expected</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>PING</strong></td>
+                <td><code>{{ app_nagios_host_name }}</code></td>
+                <td><code>{{ app_priv_ip }}</code></td>
+                <td><code>check_ping_int333</code> (ICMP)</td>
+                <td>{{ nagios_check_interval }}m / {{ nagios_retry_interval }}m (x{{ nagios_max_check_attempts }})</td>
+                <td><span class="tag-ok">Warn 100ms,20% &bull; Crit 500ms,60%</span></td>
+              </tr>
+              <tr>
+                <td><strong>SSH</strong></td>
+                <td><code>{{ app_nagios_host_name }}</code></td>
+                <td><code>{{ app_priv_ip }}</code></td>
+                <td><code>check_ssh_int333</code> (TCP 22)</td>
+                <td>{{ nagios_check_interval }}m / {{ nagios_retry_interval }}m (x{{ nagios_max_check_attempts }})</td>
+                <td><span class="tag-ok">OpenSSH banner responds</span></td>
+              </tr>
+              <tr>
+                <td><strong>HTTP</strong></td>
+                <td><code>{{ app_nagios_host_name }}</code></td>
+                <td><code>{{ app_priv_ip }}</code></td>
+                <td><code>check_http_int333</code> (TCP 80)</td>
+                <td>{{ nagios_check_interval }}m / {{ nagios_retry_interval }}m (x{{ nagios_max_check_attempts }})</td>
+                <td><span class="tag-ok">HTTP 200 OK</span></td>
+              </tr>
+              <tr>
+                <td><strong>CPU Load</strong></td>
+                <td><code>{{ app_nagios_host_name }}</code></td>
+                <td><code>{{ app_priv_ip }}</code></td>
+                <td><code>check_nrpe_int333!check_load</code> (TCP {{ nrpe_port }})</td>
+                <td>{{ nagios_check_interval }}m / {{ nagios_retry_interval }}m (x{{ nagios_max_check_attempts }})</td>
+                <td><span class="tag-ok">Warn {{ nrpe_load_warning }} &bull; Crit {{ nrpe_load_critical }}</span></td>
+              </tr>
+              <tr>
+                <td><strong>Root Disk Usage</strong></td>
+                <td><code>{{ app_nagios_host_name }}</code></td>
+                <td><code>{{ app_priv_ip }}</code></td>
+                <td><code>check_nrpe_int333!check_root</code> (TCP {{ nrpe_port }})</td>
+                <td>{{ nagios_check_interval }}m / {{ nagios_retry_interval }}m (x{{ nagios_max_check_attempts }})</td>
+                <td><span class="tag-ok">Warn &lt;{{ nrpe_disk_warning }} &bull; Crit &lt;{{ nrpe_disk_critical }} free</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 3: Host & Network Inventory -->
+      <div id="tab-system" class="tab-pane">
+        <div class="table-wrap">
+          <table>
+            <tbody>
+              <tr><th>Application Hostname / FQDN</th><td><code>{{ ansible_hostname }}</code> / <code>{{ ansible_fqdn }}</code></td></tr>
+              <tr><th>Operating System &amp; Kernel</th><td>{{ ansible_distribution }} {{ ansible_distribution_version }} (<code>{{ ansible_kernel }}</code>, <code>{{ ansible_architecture }}</code>)</td></tr>
+              <tr><th>Compute Capacity</th><td>{{ ansible_processor_vcpus }} vCPU &bull; {{ ansible_memtotal_mb }} MB RAM &bull; {{ root_total_gb }} GB Root Volume (<code>/</code>)</td></tr>
+              <tr><th>Application Private / Public IP</th><td><code>{{ app_priv_ip }}</code> (VNet) &bull; <code>{{ inventory_hostname }}</code> (Public)</td></tr>
+              <tr><th>Monitoring Private / Public IP</th><td><code>{{ monitor_priv_ip }}</code> (VNet) &bull; <code>{{ monitor_pub_ip }}</code> (Public)</td></tr>
+              <tr><th>NRPE Security Enforcement</th><td><code>allowed_hosts=127.0.0.1,::1,{{ monitor_priv_ip }}</code> + Azure NSG TCP {{ nrpe_port }} Deny-All-Other</td></tr>
+              <tr><th>Nagios Dashboard URL</th><td><a href="http://{{ monitor_pub_ip }}/nagios4/" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">http://{{ monitor_pub_ip }}/nagios4/</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 4: Failure & Recovery Demo -->
+      <div id="tab-demo" class="tab-pane">
+        <p style="font-size:0.88rem; color:var(--muted); margin-bottom:10px;">
+          Demonstrate real-time fault detection and automated recovery across both this telemetry page and Nagios Core:
+        </p>
+        <div class="cmd-box">
+          <span><strong>1. Simulate Web Outage (on App VM):</strong> <code>sudo systemctl stop nginx</code></span>
+          <button class="btn copy-btn" data-copy="sudo systemctl stop nginx" type="button">Copy</button>
+        </div>
+        <p style="font-size:0.82rem; color:var(--muted); margin-bottom:12px;">
+          This dashboard's top badge immediately switches to <strong>OFFLINE</strong>, and Nagios transitions the <strong>HTTP</strong> service to <strong>CRITICAL</strong> within 1–2 minutes.
+        </p>
+        <div class="cmd-box">
+          <span><strong>2. Restore Web Service (on App VM):</strong> <code>sudo systemctl start nginx</code></span>
+          <button class="btn copy-btn" data-copy="sudo systemctl start nginx" type="button">Copy</button>
+        </div>
+        <p style="font-size:0.82rem; color:var(--muted);">
+          Live telemetry resumes immediately and Nagios restores <strong>HTTP</strong> to <strong>OK</strong> on the next check cycle.
+        </p>
+      </div>
+    </section>
+
+    <footer>
+      {{ course_code }} DevOps Lab &bull; Automated via Terraform, Ansible &amp; Nagios Core 4 on {{ cloud_platform }} &bull; Telemetry endpoint: <code>/stub_status</code>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const MAX_SAMPLES = 30;
+      const samples = [];
+      let prevRequests = null;
+      let prevTime = null;
+      let timerId = null;
+      let okCount = 0;
+      let failCount = 0;
+      let lastConn = { active: 0, reading: 0, writing: 0, waiting: 0 };
+
+      const statusBadge = document.getElementById('statusBadge');
+      const statusText = document.getElementById('statusText');
+      const kpiRtt = document.getElementById('kpiRtt');
+      const kpiRttSub = document.getElementById('kpiRttSub');
+      const kpiRps = document.getElementById('kpiRps');
+      const kpiTotalReq = document.getElementById('kpiTotalReq');
+      const kpiActive = document.getElementById('kpiActive');
+      const kpiConnBreakdown = document.getElementById('kpiConnBreakdown');
+      const sampleCounter = document.getElementById('sampleCounter');
+      const availText = document.getElementById('availText');
+      const availBar = document.getElementById('availBar');
+      const pollSelect = document.getElementById('pollInterval');
+      const burstBtn = document.getElementById('burstBtn');
+      const themeBtn = document.getElementById('themeBtn');
+      const tsCanvas = document.getElementById('timeseriesChart');
+      const barCanvas = document.getElementById('connBarChart');
+      const tooltip = document.getElementById('chartTooltip');
+
+      function parseStubStatus(text) {
+        const active = parseInt((text.match(/Active connections:\s*(\d+)/) || [])[1] || '0', 10);
+        const nums = text.match(/server accepts handled requests\s*\n\s*(\d+)\s+(\d+)\s+(\d+)/);
+        const requests = nums ? parseInt(nums[3], 10) : 0;
+        const rww = text.match(/Reading:\s*(\d+)\s+Writing:\s*(\d+)\s+Waiting:\s*(\d+)/);
+        return {
+          active,
+          requests,
+          reading: rww ? parseInt(rww[1], 10) : 0,
+          writing: rww ? parseInt(rww[2], 10) : 0,
+          waiting: rww ? parseInt(rww[3], 10) : 0
+        };
+      }
+
+      async function probeNginx() {
+        const t0 = performance.now();
+        try {
+          const resp = await fetch('/stub_status?_=' + Date.now(), { cache: 'no-store' });
+          const rtt = Math.round(performance.now() - t0);
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const text = await resp.text();
+          const parsed = parseStubStatus(text);
+          const now = Date.now();
+
+          let rps = 0;
+          if (prevRequests !== null && prevTime !== null && now > prevTime) {
+            const dt = (now - prevTime) / 1000;
+            rps = Math.max(0, (parsed.requests - prevRequests) / dt);
+          }
+          prevRequests = parsed.requests;
+          prevTime = now;
+          okCount += 1;
+          lastConn = parsed;
+
+          statusBadge.className = 'pill live';
+          statusText.textContent = 'LIVE TELEMETRY \u2022 HTTP 200';
+          kpiRtt.textContent = rtt + ' ms';
+          kpiRtt.className = 'kpi-value kpi-ok';
+          kpiRttSub.textContent = 'Last probe at ' + new Date(now).toLocaleTimeString();
+          kpiRps.textContent = rps.toFixed(1) + ' req/s';
+          kpiTotalReq.textContent = 'Total requests handled: ' + parsed.requests.toLocaleString();
+          kpiActive.textContent = parsed.active;
+          kpiConnBreakdown.textContent =
+            'Reading: ' + parsed.reading + ' \u2022 Writing: ' + parsed.writing + ' \u2022 Waiting: ' + parsed.waiting;
+
+          samples.push({
+            label: new Date(now).toLocaleTimeString([], { hour12: false, minute: '2-digit', second: '2-digit' }),
+            rtt,
+            rps: Number(rps.toFixed(2)),
+            active: parsed.active
+          });
+          if (samples.length > MAX_SAMPLES) samples.shift();
+          sampleCounter.textContent = samples.length + ' / ' + MAX_SAMPLES + ' samples';
+        } catch (err) {
+          failCount += 1;
+          statusBadge.className = 'pill offline';
+          statusText.textContent = 'OFFLINE \u2022 CONNECTION LOST';
+          kpiRtt.textContent = 'DOWN';
+          kpiRtt.className = 'kpi-value';
+          kpiRtt.style.color = 'var(--crit)';
+          kpiRttSub.textContent = 'Probe error: ' + err.message;
+        }
+
+        const total = okCount + failCount;
+        const pct = total > 0 ? Math.round((okCount / total) * 100) : 100;
+        availText.textContent = pct + '% (' + okCount + '/' + total + ')';
+        availBar.style.width = pct + '%';
+        availBar.style.background = pct >= 95 ? 'var(--ok)' : (pct >= 60 ? 'var(--warn)' : 'var(--crit)');
+
+        drawTimeseries();
+        drawConnBars();
+      }
+
+      function sizeCanvas(canvas) {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = Math.max(200, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(120, Math.floor(rect.height * dpr));
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { ctx, w: rect.width, h: rect.height };
+      }
+
+      function drawTimeseries(hoverIdx = -1) {
+        const { ctx, w, h } = sizeCanvas(tsCanvas);
+        const pad = { top: 18, right: 44, bottom: 26, left: 44 };
+        const pw = w - pad.left - pad.right;
+        const ph = h - pad.top - pad.bottom;
+        const styles = getComputedStyle(document.documentElement);
+        const gridColor = styles.getPropertyValue('--grid-line').trim();
+        const muted = styles.getPropertyValue('--muted').trim();
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Horizontal grid lines
+        ctx.strokeStyle = gridColor;
+        ctx.lineWidth = 1;
+        ctx.font = '11px ui-monospace, monospace';
+        ctx.fillStyle = muted;
+
+        const maxRtt = Math.max(50, ...samples.map(s => s.rtt)) * 1.15;
+        const maxRps = Math.max(5, ...samples.map(s => s.rps)) * 1.25;
+
+        for (let i = 0; i <= 4; i++) {
+          const y = pad.top + (ph * i) / 4;
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(pad.left + pw, y);
+          ctx.stroke();
+
+          const rttVal = Math.round(maxRtt * (1 - i / 4));
+          const rpsVal = (maxRps * (1 - i / 4)).toFixed(1);
+          ctx.textAlign = 'right';
+          ctx.fillText(rttVal + 'ms', pad.left - 6, y + 4);
+          ctx.textAlign = 'left';
+          ctx.fillText(rpsVal, pad.left + pw + 6, y + 4);
+        }
+
+        if (samples.length < 2) return;
+
+        const stepX = pw / (MAX_SAMPLES - 1);
+        const offsetX = pad.left + (MAX_SAMPLES - samples.length) * stepX;
+
+        // Draw RTT Area + Line
+        ctx.beginPath();
+        samples.forEach((s, i) => {
+          const x = offsetX + i * stepX;
+          const y = pad.top + ph - (s.rtt / maxRtt) * ph;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        ctx.lineTo(offsetX + (samples.length - 1) * stepX, pad.top + ph);
+        ctx.lineTo(offsetX, pad.top + ph);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + ph);
+        grad.addColorStop(0, 'rgba(56, 189, 248, 0.25)');
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // Draw RPS Line
+        ctx.beginPath();
+        samples.forEach((s, i) => {
+          const x = offsetX + i * stepX;
+          const y = pad.top + ph - (s.rps / maxRps) * ph;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // X-axis time labels (first, middle, last)
+        ctx.fillStyle = muted;
+        ctx.textAlign = 'center';
+        [0, Math.floor(samples.length / 2), samples.length - 1].forEach(idx => {
+          if (samples[idx]) {
+            const x = offsetX + idx * stepX;
+            ctx.fillText(samples[idx].label, x, h - 6);
+          }
+        });
+
+        // Hover crosshair
+        if (hoverIdx >= 0 && samples[hoverIdx]) {
+          const x = offsetX + hoverIdx * stepX;
+          const yRtt = pad.top + ph - (samples[hoverIdx].rtt / maxRtt) * ph;
+          ctx.strokeStyle = 'rgba(148,163,184,0.45)';
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, pad.top);
+          ctx.lineTo(x, pad.top + ph);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(x, yRtt, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function drawConnBars() {
+        const { ctx, w, h } = sizeCanvas(barCanvas);
+        const styles = getComputedStyle(document.documentElement);
+        const text = styles.getPropertyValue('--text').trim();
+        const muted = styles.getPropertyValue('--muted').trim();
+        ctx.clearRect(0, 0, w, h);
+
+        const items = [
+          { label: 'Active', val: lastConn.active, color: '#38bdf8' },
+          { label: 'Reading', val: lastConn.reading, color: '#a78bfa' },
+          { label: 'Writing', val: lastConn.writing, color: '#22c55e' },
+          { label: 'Waiting', val: lastConn.waiting, color: '#f59e0b' }
+        ];
+        const maxVal = Math.max(4, ...items.map(i => i.val));
+        const pad = { top: 18, bottom: 26, left: 16, right: 16 };
+        const bw = (w - pad.left - pad.right) / items.length;
+        const ph = h - pad.top - pad.bottom;
+
+        items.forEach((item, idx) => {
+          const barW = Math.min(48, bw * 0.52);
+          const x = pad.left + idx * bw + (bw - barW) / 2;
+          const bh = Math.max(4, (item.val / maxVal) * ph);
+          const y = pad.top + ph - bh;
+
+          ctx.fillStyle = item.color;
+          ctx.beginPath();
+          ctx.roundRect ? ctx.roundRect(x, y, barW, bh, 5) : ctx.rect(x, y, barW, bh);
+          ctx.fill();
+
+          ctx.fillStyle = text;
+          ctx.font = 'bold 12px ui-monospace, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(String(item.val), x + barW / 2, y - 5);
+
+          ctx.fillStyle = muted;
+          ctx.font = '11px sans-serif';
+          ctx.fillText(item.label, x + barW / 2, h - 7);
+        });
+      }
+
+      tsCanvas.addEventListener('mousemove', (e) => {
+        if (samples.length < 2) return;
+        const rect = tsCanvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const padLeft = 44, padRight = 44;
+        const pw = rect.width - padLeft - padRight;
+        const stepX = pw / (MAX_SAMPLES - 1);
+        const offsetX = padLeft + (MAX_SAMPLES - samples.length) * stepX;
+        const idx = Math.round((mx - offsetX) / stepX);
+        if (idx >= 0 && idx < samples.length) {
+          const s = samples[idx];
+          tooltip.innerHTML =
+            '<strong>' + s.label + '</strong><br>' +
+            'RTT: <span style="color:#38bdf8">' + s.rtt + ' ms</span><br>' +
+            'Rate: <span style="color:#22c55e">' + s.rps + ' req/s</span><br>' +
+            'Active: ' + s.active;
+          tooltip.style.opacity = '1';
+          tooltip.style.left = Math.min(rect.width - 135, Math.max(8, mx + 12)) + 'px';
+          tooltip.style.top = '16px';
+          drawTimeseries(idx);
+        } else {
+          tooltip.style.opacity = '0';
+          drawTimeseries(-1);
+        }
+      });
+
+      tsCanvas.addEventListener('mouseleave', () => {
+        tooltip.style.opacity = '0';
+        drawTimeseries(-1);
+      });
+
+      function startPolling() {
+        if (timerId) clearInterval(timerId);
+        const ms = parseInt(pollSelect.value, 10);
+        if (ms > 0) timerId = setInterval(probeNginx, ms);
+      }
+
+      pollSelect.addEventListener('change', startPolling);
+
+      burstBtn.addEventListener('click', async () => {
+        burstBtn.disabled = true;
+        burstBtn.textContent = 'Sending 10 HTTP probes...';
+        await Promise.all(
+          Array.from({ length: 10 }, (_, i) => fetch('/stub_status?burst=' + Date.now() + '_' + i, { cache: 'no-store' }).catch(() => null))
+        );
+        await probeNginx();
+        burstBtn.disabled = false;
+        burstBtn.innerHTML = '&#9889; Run HTTP Burst (10x)';
+      });
+
+      themeBtn.addEventListener('click', () => {
+        const html = document.documentElement;
+        html.setAttribute('data-theme', html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+        drawTimeseries();
+        drawConnBars();
+      });
+
+      // Tabs
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+          document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+          btn.classList.add('active');
+          document.getElementById(btn.getAttribute('data-tab')).classList.add('active');
+        });
+      });
+
+      // Interactive Topology Details
+      const nodeDetails = {
+        terraform: '<strong>Terraform Dynamic IP Bridge:</strong> <code>templatefile("hosts.tftpl", ...)</code> injects Azure\'s live public IPs (<code>{{ inventory_hostname }}</code>, <code>{{ monitor_pub_ip }}</code>) and private IPs (<code>{{ app_priv_ip }}</code>, <code>{{ monitor_priv_ip }}</code>) directly into <code>ansible/inventory/hosts.ini</code>.',
+        ansible: '<strong>Ansible Agentless Configuration:</strong> Connects over SSH (TCP 22) from the control node, waits for cloud-init readiness, configures Nginx + NRPE on <code>[webserver]</code>, and installs + validates Nagios Core 4 on <code>[monitoring]</code>.',
+        app: '<strong>Application VM ({{ ansible_hostname }}):</strong> Serves Nginx on TCP 80 (this dashboard + <code>/stub_status</code>) and runs <code>nagios-nrpe-server</code> on TCP {{ nrpe_port }}, locked via both Azure NSG and <code>allowed_hosts</code> strictly to <code>{{ monitor_priv_ip }}</code>.',
+        nagios: '<strong>Monitoring VM ({{ monitor_priv_ip }}):</strong> Runs Nagios Core 4 + Apache2 web dashboard (<code>/nagios4/</code>). Executes PING, SSH, HTTP, CPU Load, and Root Disk checks against <code>{{ app_priv_ip }}</code> over the Azure Virtual Network.'
+      };
+
+      const topoDetail = document.getElementById('topoDetail');
+      document.querySelectorAll('.topo-node').forEach(node => {
+        node.addEventListener('click', () => {
+          document.querySelectorAll('.topo-node').forEach(n => n.classList.remove('selected'));
+          node.classList.add('selected');
+          topoDetail.innerHTML = nodeDetails[node.getAttribute('data-node')];
+        });
+      });
+
+      // Copy buttons
+      document.querySelectorAll('.copy-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(btn.getAttribute('data-copy'));
+            btn.textContent = 'Copied!';
+            setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+          } catch (_) {
+            btn.textContent = 'Copy failed';
+          }
+        });
+      });
+
+      window.addEventListener('resize', () => { drawTimeseries(); drawConnBars(); });
+
+      probeNginx();
+      startPolling();
+    })();
+  </script>
+</body>
+</html>

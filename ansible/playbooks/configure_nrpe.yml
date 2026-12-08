@@ -1,0 +1,131 @@
+---
+# ==============================================================================
+# Playbook 2: Install and Configure NRPE Agent on Application VM
+# ==============================================================================
+
+- name: Install and configure NRPE on Application VM
+  hosts: webserver
+  become: true
+  gather_facts: true
+  vars_files:
+    - ../group_vars/all.yml
+
+  handlers:
+    - name: Restart nagios-nrpe-server
+      ansible.builtin.service:
+        name: "{{ nrpe_service_name }}"
+        state: restarted
+
+  tasks:
+    - name: Verify Monitoring VM private_ip is present in inventory
+      ansible.builtin.assert:
+        that:
+          - groups['monitoring'] is defined
+          - groups['monitoring'] | length > 0
+          - hostvars[groups['monitoring'][0]]['private_ip'] is defined
+        fail_msg: "Monitoring VM private_ip is missing from inventory."
+
+    - name: Update apt package cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install NRPE daemon, monitoring plugins, and local check_nrpe test client
+      ansible.builtin.apt:
+        name:
+          - nagios-nrpe-server
+          - monitoring-plugins
+          - nagios-nrpe-plugin
+        state: present
+
+    - name: Verify installed Nagios plugin binaries exist at expected Ubuntu paths
+      ansible.builtin.stat:
+        path: "{{ nagios_plugin_dir }}/{{ item }}"
+      loop:
+        - check_load
+        - check_disk
+        - check_nrpe
+      register: nrpe_plugin_stats
+
+    - name: Assert all required NRPE plugin binaries exist
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.executable
+        fail_msg: "Expected plugin binary missing or not executable: {{ item.item }}"
+      loop: "{{ nrpe_plugin_stats.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Restrict NRPE allowed_hosts to localhost and Monitoring VM private IP
+      ansible.builtin.lineinfile:
+        path: "{{ nrpe_config_file }}"
+        regexp: "^#?allowed_hosts="
+        line: "allowed_hosts=127.0.0.1,::1,{{ hostvars[groups['monitoring'][0]]['private_ip'] }}"
+        backup: true
+      notify: Restart nagios-nrpe-server
+
+    - name: Ensure NRPE includes /etc/nagios/nrpe.d/ drop-in directory
+      ansible.builtin.lineinfile:
+        path: "{{ nrpe_config_file }}"
+        regexp: "^#?include_dir="
+        line: "include_dir=/etc/nagios/nrpe.d/"
+      notify: Restart nagios-nrpe-server
+
+    - name: Deploy NRPE custom check definitions (check_load and check_root)
+      ansible.builtin.template:
+        src: ../templates/nrpe_local.cfg.j2
+        dest: "{{ nrpe_local_config_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart nagios-nrpe-server
+
+    - name: Ensure nagios-nrpe-server service is enabled and running
+      ansible.builtin.service:
+        name: "{{ nrpe_service_name }}"
+        enabled: true
+        state: started
+
+    - name: Flush handlers before running local NRPE plugin verification
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify NRPE responds locally for version, CPU load, and root disk checks
+      block:
+        - name: Query local NRPE daemon version
+          ansible.builtin.command:
+            cmd: "{{ nagios_plugin_dir }}/check_nrpe -H 127.0.0.1"
+          register: nrpe_version_check
+          changed_when: false
+
+        - name: Test local NRPE check_load command
+          ansible.builtin.command:
+            cmd: "{{ nagios_plugin_dir }}/check_nrpe -H 127.0.0.1 -c check_load"
+          register: nrpe_load_check
+          changed_when: false
+
+        - name: Test local NRPE check_root command
+          ansible.builtin.command:
+            cmd: "{{ nagios_plugin_dir }}/check_nrpe -H 127.0.0.1 -c check_root"
+          register: nrpe_disk_check
+          changed_when: false
+
+        - name: Display local NRPE self-test outputs
+          ansible.builtin.debug:
+            msg:
+              - "NRPE Banner: {{ nrpe_version_check.stdout }}"
+              - "check_load : {{ nrpe_load_check.stdout }}"
+              - "check_root : {{ nrpe_disk_check.stdout }}"
+      rescue:
+        - name: Collect NRPE systemd logs on failure
+          ansible.builtin.command:
+            cmd: "journalctl -u {{ nrpe_service_name }} -n 30 --no-pager"
+          register: nrpe_logs
+          changed_when: false
+          failed_when: false
+
+        - name: Fail with NRPE diagnostic logs
+          ansible.builtin.fail:
+            msg: >-
+              Local NRPE verification failed. Check {{ nrpe_config_file }} and {{ nrpe_local_config_file }}.
+              Recent logs: {{ nrpe_logs.stdout | default('unavailable') }}

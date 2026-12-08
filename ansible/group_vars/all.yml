@@ -1,0 +1,48 @@
+# ==============================================================================
+# Shared Ansible Variables (Ubuntu 24.04 LTS Package Paths & Monitoring Thresholds)
+# ==============================================================================
+
+project_title: "INT333 Automated Azure Infrastructure & Monitoring"
+course_code: "INT333"
+cloud_platform: "Microsoft Azure"
+
+# Ubuntu Nagios / Monitoring Plugin paths (verified for Ubuntu 24.04 apt packages)
+nagios_plugin_dir: "/usr/lib/nagios/plugins"
+nagios_binary: "/usr/sbin/nagios4"
+nagios_config_file: "/etc/nagios4/nagios.cfg"
+nagios_cgi_config_file: "/etc/nagios4/cgi.cfg"
+nagios_conf_dir: "/etc/nagios4/conf.d"
+nagios_htpasswd_file: "/etc/nagios4/htpasswd.users"
+nagios_apache_conf: "/etc/apache2/conf-available/nagios4-cgi.conf"
+nagios_apache_conf_enabled: "/etc/apache2/conf-enabled/nagios4-cgi.conf"
+nagios_service_name: "nagios4"
+
+# NRPE paths (Ubuntu nagios-nrpe-server package)
+nrpe_config_file: "/etc/nagios/nrpe.cfg"
+nrpe_local_config_file: "/etc/nagios/nrpe.d/nrpe_local.cfg"
+nrpe_service_name: "nagios-nrpe-server"
+nrpe_port: 5666
+
+# Nagios monitored host settings
+app_nagios_host_name: "int333-app-vm"
+app_nagios_host_alias: "Azure Application Web Server (Nginx + NRPE)"
+
+# Nagios Web Dashboard authentication
+# Supply password via environment variable NAGIOS_ADMIN_PASSWORD or `-e nagios_admin_password=...`.
+# Never commit real passwords to Git.
+nagios_admin_user: "nagiosadmin"
+nagios_admin_password: "{{ lookup('env', 'NAGIOS_ADMIN_PASSWORD') }}"
+
+# NRPE check thresholds (documented for B1s/B1ms/B2s Ubuntu VMs)
+# check_load: warning at 1m/5m/15m load averages 2.0,1.5,1.2; critical at 4.0,3.5,3.0
+nrpe_load_warning: "2.0,1.5,1.2"
+nrpe_load_critical: "4.0,3.5,3.0"
+
+# check_disk on '/': warning when < 20% free space, critical when < 10% free space
+nrpe_disk_warning: "20%"
+nrpe_disk_critical: "10%"
+
+# Check intervals in minutes (1m check + 1m retry x 2 attempts = ~2 min detection for demo)
+nagios_check_interval: 1
+nagios_retry_interval: 1
+nagios_max_check_attempts: 2

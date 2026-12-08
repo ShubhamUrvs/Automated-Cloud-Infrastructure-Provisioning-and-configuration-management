@@ -1,0 +1,15 @@
+# ==============================================================================
+# NRPE Local Command Definitions (Managed by Ansible)
+# ==============================================================================
+# Included automatically by /etc/nagios/nrpe.cfg via `include_dir=/etc/nagios/nrpe.d/`.
+# Only the required checks for CPU load and root disk usage are exposed.
+
+# CPU load check:
+#   Warning  (-w): {{ nrpe_load_warning }} (1m, 5m, 15m load averages)
+#   Critical (-c): {{ nrpe_load_critical }} (1m, 5m, 15m load averages)
+command[check_load]={{ nagios_plugin_dir }}/check_load -w {{ nrpe_load_warning }} -c {{ nrpe_load_critical }}
+
+# Root filesystem disk check (/):
+#   Warning  (-w): {{ nrpe_disk_warning }} free space remaining
+#   Critical (-c): {{ nrpe_disk_critical }} free space remaining
+command[check_root]={{ nagios_plugin_dir }}/check_disk -w {{ nrpe_disk_warning }} -c {{ nrpe_disk_critical }} -p /

@@ -1,0 +1,66 @@
+# ==============================================================================
+# Dynamically Registered Application Host & Service Checks (Managed by Ansible)
+# ==============================================================================
+# Application VM Private IP is read dynamically from the Terraform-generated
+# Ansible inventory (`hostvars[groups['webserver'][0]]['private_ip']`).
+
+define host {
+    use                     linux-server
+    host_name               {{ app_nagios_host_name }}
+    alias                   {{ app_nagios_host_alias }}
+    address                 {{ hostvars[groups['webserver'][0]]['private_ip'] }}
+    check_command           check_ping_int333!100.0,20%!500.0,60%
+    max_check_attempts      {{ nagios_max_check_attempts }}
+    check_interval          {{ nagios_check_interval }}
+    retry_interval          {{ nagios_retry_interval }}
+}
+
+define service {
+    use                     generic-service
+    host_name               {{ app_nagios_host_name }}
+    service_description     PING
+    check_command           check_ping_int333!100.0,20%!500.0,60%
+    check_interval          {{ nagios_check_interval }}
+    retry_interval          {{ nagios_retry_interval }}
+    max_check_attempts      {{ nagios_max_check_attempts }}
+}
+
+define service {
+    use                     generic-service
+    host_name               {{ app_nagios_host_name }}
+    service_description     SSH
+    check_command           check_ssh_int333
+    check_interval          {{ nagios_check_interval }}
+    retry_interval          {{ nagios_retry_interval }}
+    max_check_attempts      {{ nagios_max_check_attempts }}
+}
+
+define service {
+    use                     generic-service
+    host_name               {{ app_nagios_host_name }}
+    service_description     HTTP
+    check_command           check_http_int333
+    check_interval          {{ nagios_check_interval }}
+    retry_interval          {{ nagios_retry_interval }}
+    max_check_attempts      {{ nagios_max_check_attempts }}
+}
+
+define service {
+    use                     generic-service
+    host_name               {{ app_nagios_host_name }}
+    service_description     CPU Load
+    check_command           check_nrpe_int333!check_load
+    check_interval          {{ nagios_check_interval }}
+    retry_interval          {{ nagios_retry_interval }}
+    max_check_attempts      {{ nagios_max_check_attempts }}
+}
+
+define service {
+    use                     generic-service
+    host_name               {{ app_nagios_host_name }}
+    service_description     Root Disk Usage
+    check_command           check_nrpe_int333!check_root
+    check_interval          {{ nagios_check_interval }}
+    retry_interval          {{ nagios_retry_interval }}
+    max_check_attempts      {{ nagios_max_check_attempts }}
+}

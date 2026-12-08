@@ -1,0 +1,49 @@
+# Terraform state, cache, plans, and variable files
+.terraform/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+terraform.tfvars
+*.auto.tfvars
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Generated Ansible inventory containing live cloud IPs
+ansible/inventory/hosts.ini
+
+# Ansible temporary and retry files
+*.retry
+ansible/*.retry
+.ansible/
+
+# SSH keys and certificates (never commit private keys)
+*.pem
+*.key
+*.ppk
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+!*.example
+
+# Local secrets and environment files
+.env
+.env.*
+*.secret
+secrets/
+htpasswd.users
+htdigest.users
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

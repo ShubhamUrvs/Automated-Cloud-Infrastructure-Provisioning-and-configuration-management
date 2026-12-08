@@ -1,0 +1,41 @@
+# ==============================================================================
+# Example Terraform Variables File
+# ==============================================================================
+# Copy this file to `terraform.tfvars` (which is Git-ignored) and fill in
+# your own environment values before running `terraform plan`.
+#
+# NEVER commit `terraform.tfvars` or private keys to Git.
+
+# Optional: Set your Azure Subscription ID, or leave commented out to use the
+# active `az login` subscription / ARM_SUBSCRIPTION_ID environment variable.
+# subscription_id = "00000000-0000-0000-0000-000000000000"
+
+# Resource naming and metadata tags
+project_name        = "int333-mon"
+environment         = "lab"
+owner               = "your-name"
+resource_group_name = "rg-int333-monitoring-lab"
+
+# Azure region and VM SKU (verify Azure for Students quota & availability first)
+location = "centralindia"
+vm_size  = "Standard_B1s"
+
+# Virtual Network and Subnet CIDRs
+vnet_address_space    = "10.33.0.0/16"
+subnet_address_prefix = "10.33.1.0/24"
+
+# Linux administrator account created on both VMs
+admin_username = "azureuser"
+
+# SSH key paths (if running Ansible from WSL/Linux, use WSL-accessible paths
+# such as ~/.ssh/id_ed25519 or /home/<user>/.ssh/id_ed25519).
+ssh_public_key_path  = "~/.ssh/id_ed25519.pub"
+ssh_private_key_path = "~/.ssh/id_ed25519"
+
+# Replace with YOUR current workstation public IP followed by /32.
+# Check your IP with: curl -s https://ifconfig.me
+admin_source_cidr = "203.0.113.10/32"
+
+# Set to true only when demonstrating the Nginx website publicly from any browser.
+# Keep false by default so only your admin_source_cidr and Monitoring VM can reach HTTP.
+allow_public_http = false

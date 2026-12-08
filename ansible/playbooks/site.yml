@@ -1,0 +1,43 @@
+---
+# ==============================================================================
+# Master Playbook: Configure Azure Application VM & Nagios Monitoring VM
+# ==============================================================================
+# Usage:
+#   export NAGIOS_ADMIN_PASSWORD="YourStrongPassword"
+#   ansible-playbook -i ansible/inventory/hosts.ini ansible/playbooks/site.yml
+
+- name: Verify inventory and wait for SSH readiness on Azure VMs
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Verify both webserver and monitoring groups are populated from Terraform inventory
+      ansible.builtin.assert:
+        that:
+          - groups['webserver'] is defined
+          - groups['webserver'] | length == 1
+          - groups['monitoring'] is defined
+          - groups['monitoring'] | length == 1
+          - hostvars[groups['webserver'][0]]['private_ip'] is defined
+          - hostvars[groups['monitoring'][0]]['private_ip'] is defined
+        fail_msg: >-
+          Inventory groups are incomplete. Run `terraform apply` first so
+          ansible/inventory/hosts.ini is generated with live Azure VM IPs.
+      run_once: true
+
+    - name: Wait for SSH port 22 and cloud-init readiness on Azure VMs
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        sleep: 5
+        timeout: 300
+
+- name: Deploy Nginx web application on Application VM
+  ansible.builtin.import_playbook: deploy_web.yml
+
+- name: Install and configure NRPE agent on Application VM
+  ansible.builtin.import_playbook: configure_nrpe.yml
+
+- name: Install Nagios Core and Apache2 web interface on Monitoring VM
+  ansible.builtin.import_playbook: install_nagios.yml
+
+- name: Register Application VM in Nagios Core and verify monitoring checks
+  ansible.builtin.import_playbook: configure_nagios.yml

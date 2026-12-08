@@ -1,0 +1,26 @@
+# ==============================================================================
+# Nagios Custom Command Definitions for INT333 (Managed by Ansible)
+# ==============================================================================
+# Uses explicit plugin paths verified in {{ nagios_plugin_dir }}.
+# Command names carry the `_int333` suffix to avoid colliding with default
+# definitions shipped by Ubuntu packages in /etc/nagios-plugins/config/.
+
+define command {
+    command_name    check_nrpe_int333
+    command_line    {{ nagios_plugin_dir }}/check_nrpe -H $HOSTADDRESS$ -c $ARG1$
+}
+
+define command {
+    command_name    check_ping_int333
+    command_line    {{ nagios_plugin_dir }}/check_ping -H $HOSTADDRESS$ -w $ARG1$ -c $ARG2$ -p 5
+}
+
+define command {
+    command_name    check_ssh_int333
+    command_line    {{ nagios_plugin_dir }}/check_ssh $HOSTADDRESS$
+}
+
+define command {
+    command_name    check_http_int333
+    command_line    {{ nagios_plugin_dir }}/check_http -H $HOSTADDRESS$ -I $HOSTADDRESS$
+}
