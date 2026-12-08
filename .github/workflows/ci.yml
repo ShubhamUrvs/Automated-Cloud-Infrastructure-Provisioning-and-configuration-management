@@ -1,0 +1,77 @@
+name: CI Validation
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform-validate:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -diff
+
+      - name: Initialize Terraform (without backend)
+        run: terraform init -backend=false -input=false
+
+      - name: Validate Terraform configuration
+        run: terraform validate
+
+  ansible-validate:
+    name: Ansible Syntax Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ansible
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ansible
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ansible
+
+      - name: Install Ansible Galaxy collections
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: Run Ansible playbook syntax check
+        run: ansible-playbook --syntax-check -i inventory/hosts.example.ini playbooks/site.yml
+
+  scripts-and-docker:
+    name: Shell Scripts & Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check bash script syntax
+        run: |
+          bash -n scripts/*.sh docker/entrypoint.sh
+          shellcheck -S error scripts/*.sh docker/entrypoint.sh
+
+      - name: Build Ansible control node Docker image
+        run: docker build -f docker/ansible.Dockerfile -t int333-ansible:ci .
+
+      - name: Verify Ansible inside Docker image
+        run: docker run --rm --entrypoint ansible-playbook int333-ansible:ci --version
