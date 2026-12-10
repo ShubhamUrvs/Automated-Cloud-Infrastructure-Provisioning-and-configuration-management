@@ -1,4 +1,4 @@
-# INT333 DevOps Project: Automated Azure Infrastructure, Configuration Management & Monitoring
+# DevOps Project: Automated Azure Infrastructure, Configuration Management & Monitoring
 
 > **Platform Note:** This implementation adapts the INT333 synopsis to **Microsoft Azure** (compatible with **Azure for Students**) in place of AWS, subject to faculty approval. The core innovation—Terraform-generated live IP inventory and dynamic Nagios host registration—remains unchanged.
 
